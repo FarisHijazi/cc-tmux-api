@@ -469,6 +469,7 @@ and build-specific verification are recorded in the
 | `CC_TMUX_ALLOWED_HOSTS` | unset | Additional comma-separated request hostnames/IPs without scheme or port; loopback names are already allowed |
 | `CC_TMUX_PREFIX` | `hq-` | tmux session-name prefix that marks a worker |
 | `CC_TMUX_WORKDIR` | `$HOME` | Default working directory for spawned workers |
+| `CC_TMUX_CLAUDE_CMD` | `claude` | Command that starts claude for workers and `oneshot`, flags appended after it. For a launcher that takes claude's args after `--`, include it: `claude-accounts --` |
 | `CC_TMUX_ROUTINES_DIR` | unset | Directory of routine `.md` files; unset disables scheduling |
 | `CC_TMUX_ROUTINE_REAP_HOURS` | `12` | Kill routine-kind workers older than this |
 | `CC_TMUX_MANAGE_WORKERS` | `1` | Only `1` enables startup revival/GC and background routine scheduling/reaping; `0` leaves worker API routes enabled |

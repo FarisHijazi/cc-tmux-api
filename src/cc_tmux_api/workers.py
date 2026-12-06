@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -39,6 +40,9 @@ PREFIX = os.environ.get("CC_TMUX_PREFIX", "hq-")
 STATUS_STYLE = "bg=colour208,fg=colour232"  # orange = automation worker
 PROMPT_DIR = Path("/tmp/cc-tmux-api-prompts")
 DEFAULT_WORKDIR = os.environ.get("CC_TMUX_WORKDIR", str(Path.home()))
+# The command that starts claude, flags appended after it. A launcher that takes
+# claude's own args after "--" (an account router) is set as "launcher --".
+CLAUDE_CMD = os.environ.get("CC_TMUX_CLAUDE_CMD", "claude")
 SHELLS = {"zsh", "bash", "sh", "fish"}
 
 # Persistent per-session registry (survives reboot — the tmux server doesn't).
@@ -221,8 +225,10 @@ def send_text(session: str, text: str) -> None:
 def oneshot(prompt: str, timeout: int = 300) -> subprocess.CompletedProcess:
     """Run a prompt headlessly (`claude -p`) and return the completed process —
     the ephemeral sibling of spawn(): no tmux, no registry, output = stdout."""
-    claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
-    return subprocess.run([claude, "-p", prompt],
+    cmd = shlex.split(CLAUDE_CMD)
+    if cmd == ["claude"]:
+        cmd = [shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")]
+    return subprocess.run([*cmd, "-p", prompt],
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -310,7 +316,7 @@ def spawn(title: str, prompt: str, workdir: str | None = None, kind: str = "task
     # prompt. --remote-control (named after the tmux session, and NEVER bare —
     # its optional [name] would swallow the next token) lets the session be
     # opened/steered from claude.ai; --session-id pins the local jsonl.
-    send_text(session, f'claude --dangerously-skip-permissions '
+    send_text(session, f'{CLAUDE_CMD} --dangerously-skip-permissions '
                        f'--disallowedTools {BLOCKED_TOOLS} '
                        f'--session-id {sid} '
                        f'--remote-control {session} '
@@ -479,7 +485,7 @@ def resume_registered() -> list[str]:
         PROMPT_DIR.mkdir(parents=True, exist_ok=True)
         sf = PROMPT_DIR / "_headless.txt"
         sf.write_text(HEADLESS_SYSTEM_PROMPT, encoding="utf-8")
-        send_text(session, f'claude --dangerously-skip-permissions '
+        send_text(session, f'{CLAUDE_CMD} --dangerously-skip-permissions '
                            f'--disallowedTools {BLOCKED_TOOLS} '
                            f'--resume {sid} '
                            f'--remote-control {session} '
