@@ -32,6 +32,7 @@ import subprocess
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .vendor_amux import _detect_claude_status
@@ -327,6 +328,76 @@ def spawn(title: str, prompt: str, workdir: str | None = None, kind: str = "task
             "claude_session_id": sid}
 
 
+# Resident workers: ONE long-lived claude per job type that is handed job after
+# job (submit) instead of a fresh claude per job. kind "resident" is never
+# registered for revive and never matches reap_stale("routine"). A resident is
+# replaced by a fresh one on its first job after RESIDENT_RESTART_AT (box-local)
+# each day, and compacts itself past RESIDENT_COMPACT_WINDOW tokens through
+# Claude Code's own CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+RESIDENT_KIND = "resident"
+RESIDENT_RESTART_AT = os.environ.get("CC_TMUX_RESIDENT_RESTART_AT", "07:00")
+RESIDENT_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW":
+                os.environ.get("CC_TMUX_RESIDENT_COMPACT_WINDOW", "200000")}
+JOB_SEPARATOR = "NEW JOB (independent of earlier jobs):"
+JOB_GRACE_S = 90  # a job just typed in may not show as "working" yet
+_submit_lock = threading.Lock()
+_handed: dict[str, float] = {}  # resident session -> when its last job was typed in
+
+
+def restart_cutoff(now: datetime | None = None) -> float:
+    """Epoch of the latest daily restart boundary at or before now."""
+    now = now or datetime.now()
+    hh, mm = (int(x) for x in RESIDENT_RESTART_AT.split(":"))
+    cut = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return (cut if cut <= now else cut - timedelta(days=1)).timestamp()
+
+
+def _resident(title: str) -> dict | None:
+    found = [s for s in _sessions_full() if _mine(s["name"], s["owner"])
+             and s["kind"] == RESIDENT_KIND and s["title"] == title]
+    return max(found, key=lambda s: s["created"]) if found else None
+
+
+def _hand(session: str, prompt: str) -> None:
+    """Type a job into an idle resident. The prompt goes through a file (one
+    per session, overwritten: the previous job is finished when we are here),
+    so multi-line prompts never meet tmux key handling."""
+    PROMPT_DIR.mkdir(parents=True, exist_ok=True)
+    pf = PROMPT_DIR / f"{session}-job.md"
+    pf.write_text(prompt, encoding="utf-8")
+    send_text(session, f"{JOB_SEPARATOR} read {pf} and do the task in it. "
+                       f"Earlier jobs in this session are finished; re-read every "
+                       f"source this job needs instead of trusting memory.")
+    _handed[session] = time.time()
+
+
+def submit(title: str, prompt: str, workdir: str | None = None,
+           overflow_title: str | None = None) -> dict:
+    """Hand a job to the resident worker titled `title`.
+
+    Idle resident -> the job is typed into it. Busy resident -> a one-off task
+    worker (titled overflow_title) takes the job, so no job waits or is dropped.
+    No live resident, a finished one, or an idle one born before today's restart
+    boundary -> a fresh resident is spawned with the job as its first prompt."""
+    with _submit_lock:
+        desk = _resident(title)
+        if desk:
+            name = desk["name"]
+            st = status_of(name)
+            free = st == "idle" and time.time() - _handed.get(name, 0) > JOB_GRACE_S
+            if st == "done" or (free and desk["created"] < restart_cutoff()):
+                kill(name)
+            elif free:
+                _hand(name, prompt)
+                return {"session": name, "title": title, "reused": True}
+            else:
+                return {**spawn(overflow_title or title, prompt, workdir),
+                        "reused": False, "overflow": True}
+        info = spawn(title, prompt, workdir, kind=RESIDENT_KIND, env=RESIDENT_ENV)
+        _handed[info["session"]] = time.time()
+        return {**info, "reused": False}
+
+
 def kill(session: str) -> None:
     owner = _tmux("show-option", "-t", session, "-qv", "@hq_owner").stdout.strip()
     if not _mine(session, owner):
@@ -339,6 +410,8 @@ def kill(session: str) -> None:
         (SESSIONS_DIR / sid / ".done").touch()
     _tmux("kill-session", "-t", session)
     (PROMPT_DIR / f"{session}.md").unlink(missing_ok=True)
+    (PROMPT_DIR / f"{session}-job.md").unlink(missing_ok=True)
+    _handed.pop(session, None)
     _invalidate_list_cache()
 
 

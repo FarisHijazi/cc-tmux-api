@@ -421,6 +421,7 @@ every: daily@07:00          # or: 30m / 2h
 days: sun,mon,tue,wed,thu   # optional
 enabled: true
 workdir: /path/for/worker   # optional
+resident: true              # optional, see below
 ---
 <prompt given to the spawned worker>
 ```
@@ -431,6 +432,21 @@ so an old shell cannot block the next scheduled run. It also reaps routine worke
 `CC_TMUX_ROUTINE_REAP_HOURS`. The files are the source of truth — the UI
 toggle rewrites the `enabled:` line; the only state is last-run per routine in
 `<dir>/.state.json`.
+
+### Resident workers (`resident: true`, `workers.submit`)
+
+A resident is ONE long-lived claude per job type (`kind: resident`) that is handed
+job after job instead of a fresh claude per job. `workers.submit(title, prompt,
+workdir=None, overflow_title=None)` types the job into the idle resident titled
+`title` (the prompt goes through a file, prefixed `NEW JOB (independent of earlier
+jobs):`). A busy resident never queues: the job goes to a one-off task worker titled
+`overflow_title`. With no live resident, a finished one, or an idle one created
+before the daily restart boundary (`CC_TMUX_RESIDENT_RESTART_AT`, box-local), a
+fresh resident is spawned. A resident routine is submitted the same way and is
+skipped while its resident is busy. Residents are not reaped by
+`CC_TMUX_ROUTINE_REAP_HOURS` and not revived after a reboot (the next job spawns
+one). They start with Claude Code's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, so they
+compact themselves past `CC_TMUX_RESIDENT_COMPACT_WINDOW` tokens.
 
 ## Embedding (build your app on top)
 
@@ -472,6 +488,8 @@ and build-specific verification are recorded in the
 | `CC_TMUX_CLAUDE_CMD` | `claude` | Command that starts claude for workers and `oneshot`, flags appended after it. For a launcher that takes claude's args after `--`, include it: `claude-accounts --` |
 | `CC_TMUX_ROUTINES_DIR` | unset | Directory of routine `.md` files; unset disables scheduling |
 | `CC_TMUX_ROUTINE_REAP_HOURS` | `12` | Kill routine-kind workers older than this |
+| `CC_TMUX_RESIDENT_RESTART_AT` | `07:00` | Box-local time after which a resident is replaced on its next job, once a day |
+| `CC_TMUX_RESIDENT_COMPACT_WINDOW` | `200000` | Tokens at which a resident auto-compacts (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) |
 | `CC_TMUX_MANAGE_WORKERS` | `1` | Only `1` enables startup revival/GC and background routine scheduling/reaping; `0` leaves worker API routes enabled |
 | `CC_TMUX_HOSTS` | `[{"id":"local","label":"Local"}]` | JSON array of 1–32 targets: local, an existing `ssh` alias, or an HQ peer `url`; `ssh` and `url` are mutually exclusive |
 | `CC_TMUX_NODE_ID` | machine hostname | Stable, distinct node ID for ownership/cycle detection; 1–128 letters, digits, `_`, `.`, `:`, or `-` |

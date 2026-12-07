@@ -120,3 +120,50 @@ def test_failed_replacement_does_not_advance_schedule_and_can_retry(scheduled):
     workers.spawn.side_effect = None
     assert routines.tick() == ["hourly-check"]
     assert json.loads((directory / ".state.json").read_text())["hourly-check"]["last_run"] == 10000.0
+
+
+@pytest.fixture
+def resident(scheduled, monkeypatch):
+    directory, workers, state = scheduled
+    (directory / "hourly-check.md").write_text(
+        "---\ntitle: Scheduled check\nevery: 1h\nenabled: true\nresident: true\n"
+        "workdir: /workspace/project\n---\nReview pending tasks.\n"
+    )
+    workers.resident.return_value = {"name": "test-hourly-check-1"}
+    monkeypatch.setattr(routines.workers, "_resident", workers.resident)
+    monkeypatch.setattr(routines.workers, "submit", workers.submit)
+    return directory, workers, state
+
+
+@pytest.mark.parametrize("status", ["idle", "done"])
+def test_resident_due_tick_submits_to_the_long_lived_session(resident, status):
+    directory, workers, _ = resident
+    workers.status.return_value = status
+
+    assert routines.tick() == ["hourly-check"]
+
+    workers.submit.assert_called_once_with("hourly-check", "Review pending tasks.",
+                                           "/workspace/project")
+    workers.spawn.assert_not_called()
+    assert json.loads((directory / ".state.json").read_text())["hourly-check"]["last_run"] == 10000.0
+
+
+@pytest.mark.parametrize("status", ["working", "waiting", "unknown"])
+def test_resident_due_tick_skips_while_the_session_is_busy(resident, status):
+    directory, workers, original = resident
+    workers.status.return_value = status
+
+    assert routines.tick() == []
+
+    workers.submit.assert_not_called()
+    assert json.loads((directory / ".state.json").read_text()) == original
+
+
+def test_resident_due_tick_without_a_session_submits(resident):
+    _, workers, _ = resident
+    workers.resident.return_value = None
+
+    assert routines.tick() == ["hourly-check"]
+
+    workers.status.assert_not_called()
+    workers.submit.assert_called_once()

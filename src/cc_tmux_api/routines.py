@@ -12,6 +12,7 @@ empty and the server starts no scheduler loop.
     days: sun,mon,tue,wed,thu   # optional
     enabled: true
     workdir: /path/for/worker   # optional (default: CC_TMUX_WORKDIR)
+    resident: true              # optional: reuse ONE long-lived session (workers.submit)
     ---
     <body = the prompt given to the spawned worker>
 
@@ -75,6 +76,7 @@ def _parse(path: Path) -> dict | None:
         "enabled": bool(meta.get("enabled", False)),
         "prompt": m.group(2).strip(),
         "workdir": meta.get("workdir"),
+        "resident": bool(meta.get("resident", False)),
     }
 
 
@@ -184,6 +186,16 @@ def tick() -> list[str]:
             continue
         nxt = _next_run(r, st.get(r["name"], {}).get("last_run", 0))
         if nxt is None or nxt > now:
+            continue
+        if r["resident"]:
+            # one long-lived claude: an idle one gets the body typed in (and is
+            # replaced on the first run after the daily restart boundary)
+            desk = workers._resident(r["name"])
+            if desk and workers.status_of(desk["name"]) not in ("idle", "done"):
+                continue  # previous run still working -> skip
+            workers.submit(r["name"], r["prompt"], r.get("workdir"))
+            st.setdefault(r["name"], {})["last_run"] = now
+            spawned.append(r["name"])
             continue
         prev = _session_of(r["name"])
         if prev:
