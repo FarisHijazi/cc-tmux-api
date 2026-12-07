@@ -489,7 +489,7 @@ and build-specific verification are recorded in the
 | `CC_TMUX_ROUTINES_DIR` | unset | Directory of routine `.md` files; unset disables scheduling |
 | `CC_TMUX_ROUTINE_REAP_HOURS` | `12` | Kill routine-kind workers older than this |
 | `CC_TMUX_RESIDENT_RESTART_AT` | `07:00` | Box-local time after which a resident is replaced on its next job, once a day |
-| `CC_TMUX_RESIDENT_COMPACT_WINDOW` | `200000` | Tokens at which a resident auto-compacts (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) |
+| `CC_TMUX_RESIDENT_COMPACT_WINDOW` | `200000` | Tokens at which a resident auto-compacts (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`); empty = not set, compaction is left to the host's own setup |
 | `CC_TMUX_MANAGE_WORKERS` | `1` | Only `1` enables startup revival/GC and background routine scheduling/reaping; `0` leaves worker API routes enabled |
 | `CC_TMUX_HOSTS` | `[{"id":"local","label":"Local"}]` | JSON array of 1–32 targets: local, an existing `ssh` alias, or an HQ peer `url`; `ssh` and `url` are mutually exclusive |
 | `CC_TMUX_NODE_ID` | machine hostname | Stable, distinct node ID for ownership/cycle detection; 1–128 letters, digits, `_`, `.`, `:`, or `-` |

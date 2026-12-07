@@ -332,12 +332,13 @@ def spawn(title: str, prompt: str, workdir: str | None = None, kind: str = "task
 # job (submit) instead of a fresh claude per job. kind "resident" is never
 # registered for revive and never matches reap_stale("routine"). A resident is
 # replaced by a fresh one on its first job after RESIDENT_RESTART_AT (box-local)
-# each day, and compacts itself past RESIDENT_COMPACT_WINDOW tokens through
-# Claude Code's own CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+# each day, and compacts itself past CC_TMUX_RESIDENT_COMPACT_WINDOW tokens through
+# Claude Code's own CLAUDE_CODE_AUTO_COMPACT_WINDOW (empty = leave compaction to
+# the host's own setup).
 RESIDENT_KIND = "resident"
 RESIDENT_RESTART_AT = os.environ.get("CC_TMUX_RESIDENT_RESTART_AT", "07:00")
-RESIDENT_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW":
-                os.environ.get("CC_TMUX_RESIDENT_COMPACT_WINDOW", "200000")}
+_COMPACT_WINDOW = os.environ.get("CC_TMUX_RESIDENT_COMPACT_WINDOW", "200000")
+RESIDENT_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": _COMPACT_WINDOW} if _COMPACT_WINDOW else {}
 JOB_SEPARATOR = "NEW JOB (independent of earlier jobs):"
 JOB_GRACE_S = 90  # a job just typed in may not show as "working" yet
 _submit_lock = threading.Lock()
