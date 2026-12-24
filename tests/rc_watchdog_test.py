@@ -157,6 +157,12 @@ def test_never_types_over_a_draft_or_busy_session(file):
         repairer(FakeCli(file, connected=False)).repair(busy, "connect")
 
 
+def test_a_session_with_only_background_commands_running_is_reconnected(file):
+    cli = FakeCli(file, connected=False)
+    shell = wd.Session(**{**session(file).__dict__, "status": "shell"})
+    assert repairer(cli).repair(shell, "connect")
+
+
 def test_bridge_health_reads_native_rows_and_upstream():
     snap = {"sessions": [
         {"session": "cse_1", "transport": "native", "alive": True, "online": True, "upstream": {"status": "connected"}},

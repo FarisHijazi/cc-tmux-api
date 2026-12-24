@@ -35,6 +35,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DIM = re.compile(r"\x1b\[2m.*?(?:\x1b\[0m|\x1b\[22m|$)")
 MENU_FOOTER = re.compile(r"Enter to (select|confirm|submit)|Esc to (cancel|close|continue|go back)|↑/↓ to navigate")
 ENV_FILE = "~/.config/cc-rc-watchdog/env"
+READY = ("idle", "shell")  # "shell": the turn is over, only background commands still run
 REASK = "sorry i skipped the menu by accident, could you show me the menu options again"
 
 
@@ -252,7 +253,7 @@ class Repairer:
         state = prompt_state(self.tmux.capture(session.pane))
         if session.status == "waiting" and self.close_menus and state == "menu":
             return None
-        if session.status != "idle":
+        if session.status not in READY:
             return f"session is {session.status}, not idle"
         if state == "menu" and not self.close_menus:
             return "a menu or dialog is open"
