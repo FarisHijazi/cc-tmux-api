@@ -1,4 +1,4 @@
-"""Keep Remote Control connected on every interactive Claude Code session in this machine's tmux.
+"""Keep Remote Control connected on every interactive Claude Code session in this machine's tmux or Rex.
 
 Detection reads files, not the screen: Claude Code writes `<config>/sessions/<pid>.json` with the tmux
 pane and `bridgeSessionId` (cleared on disconnect), and the HQ reports whether that bridge is online.
@@ -71,18 +71,30 @@ def _same_process(pid: int, data: dict) -> bool:
     return process_marker({"pid": pid}) == (data["procStart"], data.get("pidDomain"))
 
 
+def rex_block(pid: int) -> str | None:
+    """Claude Code records its tmux pane but not its Rex block, which is only in its environment (Linux)."""
+    try:
+        env = Path(f"/proc/{pid}/environ").read_bytes().decode(errors="replace").split("\0")
+    except OSError:
+        return None
+    return next((v.removeprefix("REX_BLOCK=") for v in env if v.startswith("REX_BLOCK=block:")), None)
+
+
 def read_session(file: Path) -> Session | None:
     try:
         data = json.loads(file.read_text())
     except (OSError, ValueError):
         return None
-    tmux = data.get("tmux") or ""
-    if data.get("kind") != "interactive" or "." not in tmux:
+    if data.get("kind") != "interactive":
         return None
     pid = int(data.get("pid") or 0)
     if not pid or not _alive(pid) or not _same_process(pid, data):
         return None
-    return Session(pid, tmux.rsplit(".", 1)[1], data.get("bridgeSessionId"), data.get("status") or "",
+    tmux = data.get("tmux") or ""
+    pane = tmux.rsplit(".", 1)[1] if "." in tmux else rex_block(pid)
+    if not pane:
+        return None
+    return Session(pid, pane, data.get("bridgeSessionId"), data.get("status") or "",
                    data.get("name") or "", file)
 
 
@@ -142,6 +154,52 @@ class Tmux:
         subprocess.run(cmd, check=True)
 
 
+class Rex:
+    KEYS = {"Enter": "enter", "Escape": "escape", "Up": "up", "Down": "down", "C-u": "ctrl+u"}
+    GAP = re.compile(r"\x1b\[(\d*)C")
+
+    def _run(self, *args: str) -> str:
+        return subprocess.run(["rex", *args], capture_output=True, text=True, check=True, timeout=20).stdout
+
+    def capture(self, block: str) -> list[str]:
+        """Like Tmux.capture. Rex prints the scrollback too, and moves the cursor instead of printing spaces."""
+        out = self.GAP.sub(lambda gap: " " * int(gap[1] or 1), self._run("capture", "-b", block, "--format=vt"))
+        return [line.rstrip() for line in out.splitlines() if plain(line).strip()][-50:]
+
+    def idle_for(self, block: str) -> float:
+        """Rex reports who is attached, not when they last typed, so an attached app counts as in use."""
+        session = json.loads(self._run("block", "inspect", block, "--json"))["session_id"]
+        clients = json.loads(self._run("session", "inspect", session, "--json")).get("clients") or []
+        attached = any(c.get("connection_state") == "connected" and (c.get("info") or {}).get("kind") != "cli"
+                       for c in clients)
+        return 0 if attached else float("inf")
+
+    def keys(self, block: str, *keys: str, literal: bool = False):
+        if literal:
+            self._run("send", "-b", block, "--", *keys)
+        else:
+            self._run("send-key", "-b", block, *(self.KEYS[key] for key in keys))
+
+
+class Terminal:
+    """Rex blocks are named `block:<uuid>`, tmux panes `%<n>`."""
+
+    def __init__(self):
+        self.tmux, self.rex = Tmux(), Rex()
+
+    def _for(self, pane: str):
+        return self.rex if pane.startswith("block:") else self.tmux
+
+    def capture(self, pane: str) -> list[str]:
+        return self._for(pane).capture(pane)
+
+    def idle_for(self, pane: str) -> float:
+        return self._for(pane).idle_for(pane)
+
+    def keys(self, pane: str, *keys: str, literal: bool = False):
+        self._for(pane).keys(pane, *keys, literal=literal)
+
+
 def prompt_state(lines: list[str]) -> str:
     """`empty`, `draft` (typed text, never clobbered) or `menu` (no prompt box, or a menu under it)."""
     text = [plain(line) for line in lines]
@@ -165,7 +223,7 @@ def rc_dialog(lines: list[str]) -> bool:
 class Repairer:
     def __init__(self, tmux=None, sleep=time.sleep, reread=read_session, settle=1.0, wait=25.0, close_menus=False,
                  active_window=120.0):
-        self.tmux, self.sleep, self.reread, self.settle, self.wait = tmux or Tmux(), sleep, reread, settle, wait
+        self.tmux, self.sleep, self.reread, self.settle, self.wait = tmux or Terminal(), sleep, reread, settle, wait
         self.close_menus, self.active_window = close_menus, active_window
         self.typed = False
 

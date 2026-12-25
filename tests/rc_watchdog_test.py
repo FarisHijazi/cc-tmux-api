@@ -304,3 +304,37 @@ def test_a_reused_pid_from_a_dead_session_file_is_ignored(tmp_path):
     assert wd.local_sessions([tmp_path]) == []
     (tmp_path / "sessions" / "a.json").write_text(json.dumps({**base, "procStart": marker}))
     assert [s.pid for s in wd.local_sessions([tmp_path])] == [os.getpid()]
+
+
+def test_a_rex_session_is_found_and_read_like_a_tmux_pane(tmp_path, monkeypatch):
+    file = tmp_path / "1.json"
+    file.write_text(json.dumps({"pid": os.getpid(), "kind": "interactive", "status": "idle"}))
+    monkeypatch.setattr(wd, "rex_block", lambda pid: None)
+    assert wd.read_session(file) is None
+    monkeypatch.setattr(wd, "rex_block", lambda pid: "block:b")
+    assert wd.read_session(file).pane == "block:b"
+
+    rule = "\x1b[0m\x1b[38;2;136;136;136m" + RULE
+    screen = f"old\r\n\r\n{rule}\r\n❯\x1b[1C\x1b[2mTry\x1b[1Cthis\x1b[0m\r\n{rule}\r\n"
+    clients = [{"connection_state": "connected", "info": {"kind": "cli"}},
+               {"connection_state": "lost", "info": {"kind": "mac"}}]
+    calls = []
+
+    def run(self, *args):
+        calls.append(args)
+        if args[0] == "capture":
+            return screen
+        return json.dumps({"session_id": "session:s"} if args[0] == "block" else {"clients": clients})
+
+    monkeypatch.setattr(wd.Rex, "_run", run)
+    terminal = wd.Terminal()
+    assert wd.prompt_state(terminal.capture("block:b")) == "empty"
+    screen = screen.replace("\x1b[2m", "")
+    assert wd.prompt_state(terminal.capture("block:b")) == "draft"
+    assert "❯ Try this" in wd.plain(terminal.capture("block:b")[2])
+    assert terminal.idle_for("block:b") == float("inf")
+    clients[1]["connection_state"] = "connected"
+    assert terminal.idle_for("block:b") == 0
+    terminal.keys("block:b", "/rc", literal=True)
+    terminal.keys("block:b", "C-u", "Enter")
+    assert calls[-2:] == [("send", "-b", "block:b", "--", "/rc"), ("send-key", "-b", "block:b", "ctrl+u", "enter")]

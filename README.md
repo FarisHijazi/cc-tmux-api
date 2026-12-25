@@ -316,8 +316,9 @@ metadata for clients using same-origin authorization discovery. Discovery metada
 ## Remote Control watchdog
 
 `cc-rc-watchdog` (a systemd user timer every 5 min) keeps Remote Control connected on every interactive Claude Code
-session in this machine's tmux, in every profile (`~/.claude`, `$CLAUDE_CONFIG_DIR`, launcher-routed accounts). It reads
-`<profile>/sessions/<pid>.json` (tmux pane, `status`, `bridgeSessionId`) and asks the HQ (`CC_TMUX_HQ_URL`/`_TOKEN_FILE`,
+session in this machine's tmux or Rex, in every profile (`~/.claude`, `$CLAUDE_CONFIG_DIR`, launcher-routed accounts). It reads
+`<profile>/sessions/<pid>.json` (tmux pane, `status`, `bridgeSessionId`; the Rex block comes from the process environment, and a
+session with a Rex app attached is left alone) and asks the HQ (`CC_TMUX_HQ_URL`/`_TOKEN_FILE`,
 as for the MCP) whether each bridge is alive, online and mirrored; with the HQ unreachable it only connects sessions
 that have no bridge. A session unhealthy on two checks 30 s apart is repaired:
 
